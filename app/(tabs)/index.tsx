@@ -1,98 +1,234 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
-
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import React, { useCallback, useEffect, useRef } from 'react';
+import {
+  Alert,
+  AppState,
+  AppStateStatus,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { useAlarmStore } from '@/store/alarm-store';
+import {
+  cancelAlarmNotification,
+  requestNotificationPermissions,
+  scheduleAlarmNotification,
+  useAlarmListener,
+} from '@/hooks/use-alarm-notifications';
+import { useColorScheme } from '@/hooks/use-color-scheme';
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const { alarms, toggleAlarm, deleteAlarm, setActiveAlarm } = useAlarmStore();
+  const router = useRouter();
+  const colorScheme = useColorScheme();
+  const appState = useRef<AppStateStatus>(AppState.currentState);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  useEffect(() => {
+    requestNotificationPermissions();
+  }, []);
+
+  const checkAlarms = useCallback(() => {
+    const now = new Date();
+    const currentHour = now.getHours();
+    const currentMinute = now.getMinutes();
+    for (const alarm of alarms) {
+      if (alarm.enabled && alarm.hour === currentHour && alarm.minute === currentMinute) {
+        setActiveAlarm(alarm.id);
+        router.push('/alarm/ringing');
+        break;
+      }
+    }
+  }, [alarms, setActiveAlarm, router]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (appState.current.match(/inactive|background/) && nextState === 'active') {
+        checkAlarms();
+      }
+      appState.current = nextState;
+    });
+    return () => sub.remove();
+  }, [checkAlarms]);
+
+  const handleAlarmFired = useCallback(
+    (alarmId: string) => {
+      setActiveAlarm(alarmId);
+      router.push('/alarm/ringing');
+    },
+    [router, setActiveAlarm]
+  );
+  useAlarmListener(handleAlarmFired);
+
+  const handleToggle = async (id: string) => {
+    const alarm = alarms.find((a) => a.id === id);
+    if (!alarm) return;
+    toggleAlarm(id);
+    if (!alarm.enabled) {
+      await scheduleAlarmNotification({ ...alarm, enabled: true });
+    } else {
+      await cancelAlarmNotification(id);
+    }
+  };
+
+  const handleDelete = (id: string) => {
+    Alert.alert('Delete alarm', 'Remove this alarm?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await cancelAlarmNotification(id);
+          deleteAlarm(id);
+        },
+      },
+    ]);
+  };
+
+  const formatTime = (hour: number, minute: number) => {
+    const h = hour % 12 || 12;
+    const m = minute.toString().padStart(2, '0');
+    return `${h}:${m} AM`;
+  };
+
+  const bg = colorScheme === 'dark' ? '#0D0D0D' : '#F5F5F0';
+  const cardBg = colorScheme === 'dark' ? '#1A1A1A' : '#FFFFFF';
+  const textPrimary = colorScheme === 'dark' ? '#FFFFFF' : '#1A1A1A';
+  const textSecondary = '#888';
+  const accent = '#FF6B35';
+
+  return (
+    <View style={[styles.container, { backgroundColor: bg }]}>
+      {/* Header */}
+      <View style={styles.header}>
+        <View>
+          <Text style={[styles.appName, { color: accent }]}>Dawn Chain</Text>
+          <Text style={[styles.tagline, { color: textSecondary }]}>
+            Wake up with purpose
+          </Text>
+        </View>
+        <TouchableOpacity
+          onPress={() => {
+            console.log('Navigating to /alarm/add');
+            router.push('/alarm/add');
+          }}
+          activeOpacity={0.8}
+          style={[styles.addBtn, { backgroundColor: accent }]}
+          accessibilityLabel="Add new alarm">
+          <Text style={styles.addBtnText}>+</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Alarm list */}
+      <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+        {alarms.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={styles.emptyEmoji}>🌅</Text>
+            <Text style={[styles.emptyTitle, { color: textPrimary }]}>No alarms yet</Text>
+            <Text style={[styles.emptyText, { color: textSecondary }]}>
+              Tap the + button to add your first wake-up alarm
+            </Text>
+          </View>
+        ) : (
+          <>
+            {alarms.map((alarm) => (
+              <Pressable
+                key={alarm.id}
+                onLongPress={() => handleDelete(alarm.id)}
+                delayLongPress={500}
+                style={({ pressed }) => [
+                  styles.card,
+                  { backgroundColor: cardBg, opacity: pressed ? 0.82 : 1 },
+                  !alarm.enabled && styles.cardDisabled,
+                ]}>
+                <View style={styles.cardLeft}>
+                  <Text
+                    style={[
+                      styles.cardTime,
+                      { color: alarm.enabled ? accent : textSecondary },
+                    ]}>
+                    {formatTime(alarm.hour, alarm.minute)}
+                  </Text>
+                  <Text style={[styles.cardLabel, { color: textSecondary }]}>
+                    {alarm.label}
+                  </Text>
+                </View>
+                <Switch
+                  value={alarm.enabled}
+                  onValueChange={() => handleToggle(alarm.id)}
+                  trackColor={{ false: '#2A2A2A', true: accent + '55' }}
+                  thumbColor={alarm.enabled ? accent : '#555'}
+                  ios_backgroundColor="#2A2A2A"
+                />
+              </Pressable>
+            ))}
+            <Text style={[styles.hint, { color: textSecondary }]}>
+              Long-press an alarm to delete it
+            </Text>
+          </>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
+  container: { flex: 1 },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    paddingTop: 72,
+    paddingBottom: 28,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  appName: { fontSize: 34, fontWeight: '800', letterSpacing: -0.5 },
+  tagline: { fontSize: 14, marginTop: 2 },
+  addBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  addBtnText: {
+    color: '#fff',
+    fontSize: 32,
+    fontWeight: '300',
+    lineHeight: 36,
+    marginTop: -2,
   },
+  list: { paddingHorizontal: 24, paddingBottom: 48 },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    borderRadius: 18,
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  cardDisabled: { opacity: 0.45 },
+  cardLeft: { gap: 4 },
+  cardTime: { fontSize: 38, fontWeight: '700', letterSpacing: -1 },
+  cardLabel: { fontSize: 14 },
+  empty: {
+    alignItems: 'center',
+    marginTop: 80,
+    gap: 12,
+    paddingHorizontal: 20,
+  },
+  emptyEmoji: { fontSize: 60 },
+  emptyTitle: { fontSize: 22, fontWeight: '700' },
+  emptyText: { fontSize: 15, textAlign: 'center', lineHeight: 22, maxWidth: 260 },
+  hint: { textAlign: 'center', fontSize: 12, marginTop: 8 },
 });
