@@ -27,18 +27,32 @@ export async function scheduleAlarmNotification(alarm: Alarm) {
   if (!isNative) return null;
   await cancelAlarmNotification(alarm.id);
 
-  const trigger: Notifications.NotificationTriggerInput = {
-    type: Notifications.SchedulableTriggerInputTypes.DAILY,
-    hour: alarm.hour,
-    minute: alarm.minute,
-  };
+  // Calculate the next occurrence of the alarm time
+  const now = new Date();
+  const next = new Date();
+  next.setHours(alarm.hour, alarm.minute, 0, 0);
+  // If the time has already passed today, schedule for tomorrow
+  if (next <= now) {
+    next.setDate(next.getDate() + 1);
+  }
+
+  const trigger = Platform.OS === 'ios'
+    ? {
+        type: 'daily',
+        hour: alarm.hour,
+        minute: alarm.minute,
+      }
+    : {
+        type: 'date',
+        date: next,
+      };
 
   const notifId = await Notifications.scheduleNotificationAsync({
     content: {
       title: '⏰ Dawn Chain',
       body: alarm.label || 'Time to wake up!',
       sound: true,
-      data: { alarmId: alarm.id },
+      data: { alarmId: alarm.id, hour: alarm.hour, minute: alarm.minute, label: alarm.label },
       categoryIdentifier: 'alarm',
     },
     trigger,
@@ -58,11 +72,13 @@ export async function cancelAlarmNotification(alarmId: string) {
 }
 
 export function useAlarmListener(onAlarmFired: (alarmId: string) => void) {
-  const listenerRef = useRef<Notifications.EventSubscription | null>(null);
+  const listenerRef = useRef<Notifications.Subscription | null>(null);
+  const responseListenerRef = useRef<Notifications.Subscription | null>(null);
 
   useEffect(() => {
     if (!isNative) return;
     
+    // Fires when notification arrives while app is in foreground
     listenerRef.current = Notifications.addNotificationReceivedListener((notification) => {
       const alarmId = notification.request.content.data?.alarmId as string | undefined;
       if (alarmId) {
@@ -70,8 +86,27 @@ export function useAlarmListener(onAlarmFired: (alarmId: string) => void) {
       }
     });
 
+    // Fires when user taps the notification (app was in background)
+    // On Android: also re-schedule for next day since DATE trigger is one-shot
+    responseListenerRef.current = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data;
+      const alarmId = data?.alarmId as string | undefined;
+      if (alarmId) {
+        if (Platform.OS === 'android') {
+          const hour = data?.hour as number | undefined;
+          const minute = data?.minute as number | undefined;
+          const label = data?.label as string | undefined;
+          if (hour !== undefined && minute !== undefined) {
+            scheduleAlarmNotification({ id: alarmId, hour, minute, label: label ?? '', enabled: true });
+          }
+        }
+        onAlarmFired(alarmId);
+      }
+    });
+
     return () => {
       listenerRef.current?.remove();
+      responseListenerRef.current?.remove();
     };
   }, [onAlarmFired]);
 }

@@ -1,15 +1,67 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+
+const TASK_SECONDS = 10 * 60; // 10 minutes
 
 export default function Task2Screen() {
   const router = useRouter();
   const [done, setDone] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(TASK_SECONDS);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const doneRef = useRef(false);
+
+  // Keep doneRef in sync so interval callback sees latest value
+  useEffect(() => {
+    doneRef.current = done;
+  }, [done]);
+
+  // Auto-start countdown on mount
+  useEffect(() => {
+    intervalRef.current = setInterval(() => {
+      if (doneRef.current) {
+        clearInterval(intervalRef.current!);
+        return;
+      }
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(intervalRef.current!);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, []);
+
+  // If time runs out without marking done, ring the alarm again
+  useEffect(() => {
+    if (timeLeft === 0 && !done) {
+      router.replace('/alarm/ringing');
+    }
+  }, [timeLeft, done]);
+
+  const handleMarkDone = () => {
+    setDone(true);
+    if (intervalRef.current) clearInterval(intervalRef.current);
+  };
 
   const handleNext = () => {
     if (!done) return;
     router.replace('/alarm/task-3');
   };
+
+  const formatTime = (secs: number) => {
+    const m = Math.floor(secs / 60).toString().padStart(2, '0');
+    const s = (secs % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  const isUrgent = timeLeft <= 60 && !done;
+  const timerColor = done ? '#22C55E' : isUrgent ? '#FF3B30' : '#FF6B35';
 
   return (
     <View style={styles.container}>
@@ -18,6 +70,13 @@ export default function Task2Screen() {
         <View style={[styles.dot, styles.dotDone]} />
         <View style={[styles.dot, styles.dotActive]} />
         <View style={styles.dot} />
+      </View>
+
+      {/* Countdown timer */}
+      <View style={[styles.timerBanner, { borderColor: timerColor + '40', backgroundColor: timerColor + '12' }]}>
+        <Text style={[styles.timerBannerText, { color: timerColor }]}>
+          {done ? '✓  Done — timer stopped' : `⏱  ${formatTime(timeLeft)} remaining`}
+        </Text>
       </View>
 
       <View style={styles.content}>
@@ -36,7 +95,7 @@ export default function Task2Screen() {
         </View>
 
         <Pressable
-          onPress={() => setDone(true)}
+          onPress={handleMarkDone}
           style={({ pressed }) => [
             styles.doneToggle,
             done && styles.doneToggleActive,
@@ -89,7 +148,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 8,
-    marginBottom: 32,
+    marginBottom: 12,
   },
   dot: {
     width: 8,
@@ -103,6 +162,20 @@ const styles = StyleSheet.create({
   },
   dotDone: {
     backgroundColor: '#FF6B3560',
+  },
+  timerBanner: {
+    marginHorizontal: 28,
+    marginBottom: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  timerBannerText: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.5,
   },
   content: {
     flex: 1,

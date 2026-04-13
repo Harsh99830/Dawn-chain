@@ -85,6 +85,13 @@ export default function Task3Screen() {
     }
   }, [secondsLeft, started, done, timerExpired]);
 
+  // If timer expires and user hasn't marked done, ring the alarm again
+  useEffect(() => {
+    if (timerExpired && !done) {
+      router.replace('/alarm/ringing');
+    }
+  }, [timerExpired, done]);
+
   const triggerShake = () => {
     Animated.sequence([
       Animated.timing(shakeAnim, { toValue: 12, duration: 60, useNativeDriver: true }),
@@ -166,15 +173,6 @@ export default function Task3Screen() {
             </View>
           </Animated.View>
         </View>
-
-        {/* Expired banner */}
-        {timerExpired && !done && (
-          <View style={styles.expiredBanner}>
-            <Text style={styles.expiredText}>
-              ⚠️  Timer expired — mark done to continue
-            </Text>
-          </View>
-        )}
 
         {/* Lock hint */}
         {!done && (

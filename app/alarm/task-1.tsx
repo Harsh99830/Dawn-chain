@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Alert,
   Image,
@@ -10,9 +10,47 @@ import {
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 
+const TASK_SECONDS = 60;
+
 export default function Task1Screen() {
   const router = useRouter();
   const [photo, setPhoto] = useState<string | null>(null);
+  const [timeLeft, setTimeLeft] = useState(TASK_SECONDS);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const photoRef = useRef<string | null>(null);
+
+  // Keep photoRef in sync so interval callback sees latest value
+  useEffect(() => {
+    photoRef.current = photo;
+  }, [photo]);
+
+  // Auto-start countdown on mount
+  useEffect(() => {
+    intervalRef.current = setInterval(() => {
+      if (photoRef.current) {
+        clearInterval(intervalRef.current!);
+        return;
+      }
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(intervalRef.current!);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, []);
+
+  // If time runs out without a photo, ring the alarm again
+  useEffect(() => {
+    if (timeLeft === 0 && !photo) {
+      router.replace('/alarm/ringing');
+    }
+  }, [timeLeft, photo]);
 
   const handleTakePhoto = async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
@@ -26,6 +64,7 @@ export default function Task1Screen() {
     });
     if (!result.canceled && result.assets[0]) {
       setPhoto(result.assets[0].uri);
+      if (intervalRef.current) clearInterval(intervalRef.current);
     }
   };
 
@@ -37,6 +76,15 @@ export default function Task1Screen() {
     router.replace('/alarm/task-2');
   };
 
+  const formatTime = (secs: number) => {
+    const m = Math.floor(secs / 60).toString().padStart(2, '0');
+    const s = (secs % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  const isUrgent = timeLeft <= 15 && !photo;
+  const timerColor = photo ? '#22C55E' : isUrgent ? '#FF3B30' : '#FF6B35';
+
   return (
     <View style={styles.container}>
       {/* Progress dots */}
@@ -44,6 +92,13 @@ export default function Task1Screen() {
         <View style={[styles.dot, styles.dotActive]} />
         <View style={styles.dot} />
         <View style={styles.dot} />
+      </View>
+
+      {/* Countdown timer */}
+      <View style={[styles.timerBanner, { borderColor: timerColor + '40', backgroundColor: timerColor + '12' }]}>
+        <Text style={[styles.timerBannerText, { color: timerColor }]}>
+          {photo ? '✓  Photo taken — timer stopped' : `⏱  ${formatTime(timeLeft)} remaining`}
+        </Text>
       </View>
 
       <View style={styles.content}>
@@ -99,10 +154,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 8,
-    marginBottom: 32,
+    marginBottom: 12,
   },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2A2A2A' },
   dotActive: { backgroundColor: '#FF6B35', width: 24 },
+  timerBanner: {
+    marginHorizontal: 28,
+    marginBottom: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  timerBannerText: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
   content: { flex: 1, paddingHorizontal: 28, alignItems: 'center', gap: 14 },
   taskNumber: {
     color: '#FF6B3590',
@@ -122,7 +191,7 @@ const styles = StyleSheet.create({
   taskDesc: { color: '#888', fontSize: 15, textAlign: 'center', lineHeight: 22 },
   photoBox: {
     width: '100%',
-    height: 220,
+    height: 200,
     borderRadius: 20,
     overflow: 'hidden',
     marginTop: 8,

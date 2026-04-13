@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, Vibration, View } from 'react-native';
+import { Animated, Easing, Platform, Pressable, StyleSheet, Text, Vibration, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAlarmStore } from '@/store/alarm-store';
 import { Audio } from 'expo-av';
@@ -8,7 +8,7 @@ export default function RingingScreen() {
   const router = useRouter();
   const { alarms, activeAlarmId } = useAlarmStore();
   const alarm = alarms.find((a) => a.id === activeAlarmId);
-  const soundRef = useRef<Audio.Sound | null>(null);
+  const sound = useRef<Audio.Sound | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const ring1 = useRef(new Animated.Value(0)).current;
   const ring2 = useRef(new Animated.Value(0)).current;
@@ -32,32 +32,63 @@ export default function RingingScreen() {
     ringLoop(ring1, 0).start();
     ringLoop(ring2, 900).start();
 
-    Vibration.vibrate([0, 600, 300, 600, 300, 600], true);
+    if (Platform.OS !== 'web') {
+      Vibration.vibrate([0, 600, 300, 600, 300, 600], true);
+    }
 
-    const playSound = async () => {
+    const loadAndPlaySound = async () => {
       try {
-        await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true, staysActiveInBackground: true });
-        const { sound } = await Audio.Sound.createAsync(require('@/assets/sounds/alarm.mp3'), { isLooping: true, volume: 1.0 });
-        soundRef.current = sound;
-        await sound.playAsync();
-      } catch { /* no sound file yet — vibration still works */ }
+        // Set audio mode only on native platforms
+        if (Platform.OS !== 'web') {
+          // Must set audio mode BEFORE loading sound.
+          // playsInSilentModeIOS — plays even when the ringer switch is off.
+          // staysActiveInBackground — keeps audio going if app is backgrounded.
+          await Audio.setAudioModeAsync({
+            playsInSilentModeIOS: true,
+            staysActiveInBackground: true,
+            shouldDuckAndroid: false,
+          });
+        }
+        const { sound: s } = await Audio.Sound.createAsync(
+          require('@/assets/sounds/alarm.mp3'),
+          { shouldPlay: true, isLooping: true, volume: 1.0 }
+        );
+        sound.current = s;
+      } catch (e) {
+        console.error('Alarm sound failed to play:', e);
+      }
     };
-    playSound();
+    loadAndPlaySound();
 
-    return () => { Vibration.cancel(); soundRef.current?.stopAsync(); soundRef.current?.unloadAsync(); };
+    return () => {
+      if (Platform.OS !== 'web') {
+        Vibration.cancel();
+      }
+      sound.current?.stopAsync().then(() => sound.current?.unloadAsync());
+      sound.current = null;
+    };
   }, []);
 
   const handleStop = async () => {
-    Vibration.cancel();
-    await soundRef.current?.stopAsync();
-    await soundRef.current?.unloadAsync();
+    if (Platform.OS !== 'web') {
+      Vibration.cancel();
+    }
+    await sound.current?.stopAsync();
+    await sound.current?.unloadAsync();
+    sound.current = null;
+    if (Platform.OS !== 'web') {
+      // Release the audio session so other apps (music, calls) work normally
+      await Audio.setAudioModeAsync({ staysActiveInBackground: false }).catch(() => {});
+    }
     router.replace('/alarm/task-1');
   };
 
   const formatTime = () => {
-    const h = (alarm?.hour ?? new Date().getHours()) % 12 || 12;
+    const hour = alarm?.hour ?? new Date().getHours();
+    const h = hour % 12 || 12;
     const m = (alarm?.minute ?? new Date().getMinutes()).toString().padStart(2, '0');
-    return `${h}:${m} AM`;
+    const period = hour < 12 ? 'AM' : 'PM';
+    return `${h}:${m} ${period}`;
   };
 
   const makeRingStyle = (anim: Animated.Value) => ({

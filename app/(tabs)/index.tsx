@@ -3,6 +3,7 @@ import {
   Alert,
   AppState,
   AppStateStatus,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { useAlarmStore } from '@/store/alarm-store';
 import {
   cancelAlarmNotification,
@@ -22,44 +24,95 @@ import {
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
 export default function HomeScreen() {
-  const { alarms, toggleAlarm, deleteAlarm, setActiveAlarm } = useAlarmStore();
+  const { alarms, activeAlarmId, toggleAlarm, deleteAlarm, setActiveAlarm } = useAlarmStore();
   const router = useRouter();
   const colorScheme = useColorScheme();
   const appState = useRef<AppStateStatus>(AppState.currentState);
+  const triggeredAlarms = useRef<Set<string>>(new Set()); // Track alarms triggered this minute
+  const lastMinute = useRef<string>(''); // Track last checked minute
 
   useEffect(() => {
     requestNotificationPermissions();
+
+    // Handle notification that opened the app (from background or closed state)
+    const handleInitialNotification = async () => {
+      if (Platform.OS !== 'web') {
+        const notification = await Notifications.getLastNotificationResponseAsync();
+        if (notification) {
+          const alarmId = notification.notification.request.content.data?.alarmId as string | undefined;
+          if (alarmId && !activeAlarmId) {
+            setActiveAlarm(alarmId);
+            router.push('/alarm/ringing');
+          }
+        }
+      }
+    };
+    handleInitialNotification();
   }, []);
 
   const checkAlarms = useCallback(() => {
+    // Don't fire a new alarm if one is already ringing
+    if (activeAlarmId) return;
     const now = new Date();
     const currentHour = now.getHours();
     const currentMinute = now.getMinutes();
+    const minuteKey = `${currentHour}:${currentMinute}`;
+
+    // Clear triggered set when minute changes
+    if (lastMinute.current !== minuteKey) {
+      triggeredAlarms.current.clear();
+      lastMinute.current = minuteKey;
+    }
+
     for (const alarm of alarms) {
       if (alarm.enabled && alarm.hour === currentHour && alarm.minute === currentMinute) {
-        setActiveAlarm(alarm.id);
-        router.push('/alarm/ringing');
-        break;
+        // Only trigger if not already triggered this minute
+        if (!triggeredAlarms.current.has(alarm.id)) {
+          console.log('Alarm triggered:', alarm.id);
+          triggeredAlarms.current.add(alarm.id);
+          setActiveAlarm(alarm.id);
+          router.push('/alarm/ringing');
+          break;
+        }
       }
     }
-  }, [alarms, setActiveAlarm, router]);
+  }, [alarms, activeAlarmId, setActiveAlarm, router]);
+
+  // Poll every 5 seconds so alarm fires quickly while app is open
+  useEffect(() => {
+    const interval = setInterval(checkAlarms, 5_000);
+    return () => clearInterval(interval);
+  }, [checkAlarms]);
 
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (nextState) => {
+    const sub = AppState.addEventListener('change', async (nextState) => {
       if (appState.current.match(/inactive|background/) && nextState === 'active') {
         checkAlarms();
+        // Check if there's a notification that opened the app
+        if (Platform.OS !== 'web') {
+          const notification = await Notifications.getLastNotificationResponseAsync();
+          if (notification) {
+            const alarmId = notification.notification.request.content.data?.alarmId as string | undefined;
+            if (alarmId && !activeAlarmId) {
+              setActiveAlarm(alarmId);
+              router.push('/alarm/ringing');
+            }
+          }
+        }
       }
       appState.current = nextState;
     });
     return () => sub.remove();
-  }, [checkAlarms]);
+  }, [checkAlarms, activeAlarmId, setActiveAlarm, router]);
 
   const handleAlarmFired = useCallback(
     (alarmId: string) => {
+      // Don't fire if an alarm is already ringing
+      if (activeAlarmId) return;
       setActiveAlarm(alarmId);
       router.push('/alarm/ringing');
     },
-    [router, setActiveAlarm]
+    [router, activeAlarmId, setActiveAlarm]
   );
   useAlarmListener(handleAlarmFired);
 
@@ -91,7 +144,8 @@ export default function HomeScreen() {
   const formatTime = (hour: number, minute: number) => {
     const h = hour % 12 || 12;
     const m = minute.toString().padStart(2, '0');
-    return `${h}:${m} AM`;
+    const period = hour < 12 ? 'AM' : 'PM';
+    return `${h}:${m} ${period}`;
   };
 
   const bg = colorScheme === 'dark' ? '#0D0D0D' : '#F5F5F0';

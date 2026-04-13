@@ -2,6 +2,21 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+// Clear corrupted storage on load (one-time fix)
+const STORAGE_KEY = 'dawn-chain-alarms';
+if (typeof window !== 'undefined') {
+  AsyncStorage.getItem(STORAGE_KEY).then((value) => {
+    if (value) {
+      try {
+        JSON.parse(value);
+      } catch {
+        console.log('Clearing corrupted storage data');
+        AsyncStorage.removeItem(STORAGE_KEY);
+      }
+    }
+  });
+}
+
 export type Alarm = {
   id: string;
   hour: number;
@@ -20,16 +35,34 @@ type AlarmStore = {
 };
 
 // AsyncStorage-compatible storage adapter for Zustand v4 persist middleware
+// Guards SSR (Expo web static pass) where window/localStorage is not yet available
 const asyncStorageAdapter = {
   getItem: async (name: string) => {
-    const value = await AsyncStorage.getItem(name);
-    return value ?? null;
+    if (typeof window === 'undefined') return null;
+    try {
+      const value = await AsyncStorage.getItem(name);
+      return value ? JSON.parse(value) : null;
+    } catch (e) {
+      console.error('Failed to get item from AsyncStorage:', e);
+      await AsyncStorage.removeItem(name).catch(() => {});
+      return null;
+    }
   },
-  setItem: async (name: string, value: string) => {
-    await AsyncStorage.setItem(name, value);
+  setItem: async (name: string, value: unknown) => {
+    if (typeof window === 'undefined') return;
+    try {
+      await AsyncStorage.setItem(name, JSON.stringify(value));
+    } catch (e) {
+      console.error('Failed to set item in AsyncStorage:', e);
+    }
   },
   removeItem: async (name: string) => {
-    await AsyncStorage.removeItem(name);
+    if (typeof window === 'undefined') return;
+    try {
+      await AsyncStorage.removeItem(name);
+    } catch (e) {
+      console.error('Failed to remove item from AsyncStorage:', e);
+    }
   },
 };
 
@@ -59,9 +92,11 @@ export const useAlarmStore = create<AlarmStore>()(
       setActiveAlarm: (id) => set({ activeAlarmId: id }),
     }),
     {
-      name: 'dawn-chain-alarms',
+      name: STORAGE_KEY,
       storage: asyncStorageAdapter,
-      // Only persist alarms, not runtime activeAlarmId
+      // Only persist alarms — activeAlarmId is runtime-only and must never
+      // be saved, otherwise a killed app leaves it stuck as non-null and
+      // the duplicate-ring guard blocks all future alarms from firing.
       partialize: (state) => ({ alarms: state.alarms }),
     }
   )
