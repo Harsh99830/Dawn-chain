@@ -42,8 +42,8 @@ export default function Task3Screen() {
         }
         return false;
       };
-      BackHandler.addEventListener('hardwareBackPress', onBack);
-      return () => BackHandler.removeEventListener('hardwareBackPress', onBack);
+      const subscription = BackHandler.addEventListener('hardwareBackPress', onBack);
+      return () => subscription.remove();
     }, [])
   );
 

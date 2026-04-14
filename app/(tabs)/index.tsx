@@ -3,7 +3,6 @@ import {
   Alert,
   AppState,
   AppStateStatus,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,7 +12,6 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import * as Notifications from 'expo-notifications';
 import { useAlarmStore } from '@/store/alarm-store';
 import {
   cancelAlarmNotification,
@@ -33,21 +31,6 @@ export default function HomeScreen() {
 
   useEffect(() => {
     requestNotificationPermissions();
-
-    // Handle notification that opened the app (from background or closed state)
-    const handleInitialNotification = async () => {
-      if (Platform.OS !== 'web') {
-        const notification = await Notifications.getLastNotificationResponseAsync();
-        if (notification) {
-          const alarmId = notification.notification.request.content.data?.alarmId as string | undefined;
-          if (alarmId && !activeAlarmId) {
-            setActiveAlarm(alarmId);
-            router.push('/alarm/ringing');
-          }
-        }
-      }
-    };
-    handleInitialNotification();
   }, []);
 
   const checkAlarms = useCallback(() => {
@@ -85,25 +68,14 @@ export default function HomeScreen() {
   }, [checkAlarms]);
 
   useEffect(() => {
-    const sub = AppState.addEventListener('change', async (nextState) => {
+    const sub = AppState.addEventListener('change', (nextState) => {
       if (appState.current.match(/inactive|background/) && nextState === 'active') {
         checkAlarms();
-        // Check if there's a notification that opened the app
-        if (Platform.OS !== 'web') {
-          const notification = await Notifications.getLastNotificationResponseAsync();
-          if (notification) {
-            const alarmId = notification.notification.request.content.data?.alarmId as string | undefined;
-            if (alarmId && !activeAlarmId) {
-              setActiveAlarm(alarmId);
-              router.push('/alarm/ringing');
-            }
-          }
-        }
       }
       appState.current = nextState;
     });
     return () => sub.remove();
-  }, [checkAlarms, activeAlarmId, setActiveAlarm, router]);
+  }, [checkAlarms]);
 
   const handleAlarmFired = useCallback(
     (alarmId: string) => {
