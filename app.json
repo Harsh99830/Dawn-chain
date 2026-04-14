@@ -13,7 +13,11 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Dawn Chain uses the camera to capture task completion photos.",
         "NSPhotoLibraryUsageDescription": "Dawn Chain saves your task photos.",
-        "UIBackgroundModes": ["audio", "fetch", "remote-notification"]
+        "UIBackgroundModes": [
+          "audio",
+          "fetch",
+          "remote-notification"
+        ]
       }
     },
     "android": {
@@ -31,8 +35,12 @@
         "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.USE_EXACT_ALARM",
         "android.permission.VIBRATE",
-        "android.permission.WAKE_LOCK"
-      ]
+        "android.permission.WAKE_LOCK",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "package": "com.anonymous.alarmapp"
     },
     "web": {
       "output": "static",
@@ -45,7 +53,9 @@
         {
           "icon": "./assets/images/icon.png",
           "color": "#FF6B35",
-          "sounds": ["./assets/sounds/alarm.mp3"],
+          "sounds": [
+            "./assets/sounds/alarm.mp3"
+          ],
           "androidMode": "default",
           "androidCollapsedTitle": "Dawn Chain Alarm"
         }
@@ -73,6 +83,12 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "b9e76fca-82b6-4041-baa5-c5ea730afecb"
+      }
     }
   }
 }

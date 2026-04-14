@@ -26,22 +26,30 @@ export default function HomeScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const appState = useRef<AppStateStatus>(AppState.currentState);
-  const triggeredAlarms = useRef<Set<string>>(new Set()); // Track alarms triggered this minute
-  const lastMinute = useRef<string>(''); // Track last checked minute
+  const triggeredAlarms = useRef<Set<string>>(new Set());
+  const lastMinute = useRef<string>('');
 
+  // Request permissions + re-schedule all enabled alarms on first launch so
+  // every alarm picks up the correct channelId and sound from the new channel.
   useEffect(() => {
-    requestNotificationPermissions();
+    const timer = setTimeout(async () => {
+      await requestNotificationPermissions();
+      const { alarms: currentAlarms } = useAlarmStore.getState();
+      for (const alarm of currentAlarms) {
+        if (alarm.enabled) await scheduleAlarmNotification(alarm);
+      }
+    }, 800); // wait for AsyncStorage hydration
+    return () => clearTimeout(timer);
   }, []);
 
+  // ─── Foreground polling — fires alarm when app is open ───────────────────────
   const checkAlarms = useCallback(() => {
-    // Don't fire a new alarm if one is already ringing
     if (activeAlarmId) return;
     const now = new Date();
     const currentHour = now.getHours();
     const currentMinute = now.getMinutes();
     const minuteKey = `${currentHour}:${currentMinute}`;
 
-    // Clear triggered set when minute changes
     if (lastMinute.current !== minuteKey) {
       triggeredAlarms.current.clear();
       lastMinute.current = minuteKey;
@@ -49,9 +57,7 @@ export default function HomeScreen() {
 
     for (const alarm of alarms) {
       if (alarm.enabled && alarm.hour === currentHour && alarm.minute === currentMinute) {
-        // Only trigger if not already triggered this minute
         if (!triggeredAlarms.current.has(alarm.id)) {
-          console.log('Alarm triggered:', alarm.id);
           triggeredAlarms.current.add(alarm.id);
           setActiveAlarm(alarm.id);
           router.push('/alarm/ringing');
@@ -61,7 +67,6 @@ export default function HomeScreen() {
     }
   }, [alarms, activeAlarmId, setActiveAlarm, router]);
 
-  // Poll every 5 seconds so alarm fires quickly while app is open
   useEffect(() => {
     const interval = setInterval(checkAlarms, 5_000);
     return () => clearInterval(interval);
@@ -77,9 +82,9 @@ export default function HomeScreen() {
     return () => sub.remove();
   }, [checkAlarms]);
 
+  // ─── Foreground notification arrival (app is open when alarm fires) ───────────
   const handleAlarmFired = useCallback(
     (alarmId: string) => {
-      // Don't fire if an alarm is already ringing
       if (activeAlarmId) return;
       setActiveAlarm(alarmId);
       router.push('/alarm/ringing');
@@ -88,6 +93,7 @@ export default function HomeScreen() {
   );
   useAlarmListener(handleAlarmFired);
 
+  // ─── Toggle / delete ─────────────────────────────────────────────────────────
   const handleToggle = async (id: string) => {
     const alarm = alarms.find((a) => a.id === id);
     if (!alarm) return;
@@ -128,19 +134,13 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: bg }]}>
-      {/* Header */}
       <View style={styles.header}>
         <View>
           <Text style={[styles.appName, { color: accent }]}>Dawn Chain</Text>
-          <Text style={[styles.tagline, { color: textSecondary }]}>
-            Wake up with purpose
-          </Text>
+          <Text style={[styles.tagline, { color: textSecondary }]}>Wake up with purpose</Text>
         </View>
         <TouchableOpacity
-          onPress={() => {
-            console.log('Navigating to /alarm/add');
-            router.push('/alarm/add');
-          }}
+          onPress={() => router.push('/alarm/add')}
           activeOpacity={0.8}
           style={[styles.addBtn, { backgroundColor: accent }]}
           accessibilityLabel="Add new alarm">
@@ -148,7 +148,6 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Alarm list */}
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {alarms.length === 0 ? (
           <View style={styles.empty}>
@@ -171,16 +170,10 @@ export default function HomeScreen() {
                   !alarm.enabled && styles.cardDisabled,
                 ]}>
                 <View style={styles.cardLeft}>
-                  <Text
-                    style={[
-                      styles.cardTime,
-                      { color: alarm.enabled ? accent : textSecondary },
-                    ]}>
+                  <Text style={[styles.cardTime, { color: alarm.enabled ? accent : textSecondary }]}>
                     {formatTime(alarm.hour, alarm.minute)}
                   </Text>
-                  <Text style={[styles.cardLabel, { color: textSecondary }]}>
-                    {alarm.label}
-                  </Text>
+                  <Text style={[styles.cardLabel, { color: textSecondary }]}>{alarm.label}</Text>
                 </View>
                 <Switch
                   value={alarm.enabled}
@@ -191,9 +184,7 @@ export default function HomeScreen() {
                 />
               </Pressable>
             ))}
-            <Text style={[styles.hint, { color: textSecondary }]}>
-              Long-press an alarm to delete it
-            </Text>
+            <Text style={[styles.hint, { color: textSecondary }]}>Long-press an alarm to delete it</Text>
           </>
         )}
       </ScrollView>
@@ -204,55 +195,25 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingTop: 72,
-    paddingBottom: 28,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 24, paddingTop: 72, paddingBottom: 28,
   },
   appName: { fontSize: 34, fontWeight: '800', letterSpacing: -0.5 },
   tagline: { fontSize: 14, marginTop: 2 },
-  addBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-  },
-  addBtnText: {
-    color: '#fff',
-    fontSize: 32,
-    fontWeight: '300',
-    lineHeight: 36,
-    marginTop: -2,
-  },
+  addBtn: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', zIndex: 10 },
+  addBtnText: { color: '#fff', fontSize: 32, fontWeight: '300', lineHeight: 36, marginTop: -2 },
   list: { paddingHorizontal: 24, paddingBottom: 48 },
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-    borderRadius: 18,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.07,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 20, paddingVertical: 18, borderRadius: 18, marginBottom: 12,
+    shadowColor: '#000', shadowOpacity: 0.07, shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 }, elevation: 3,
   },
   cardDisabled: { opacity: 0.45 },
   cardLeft: { gap: 4 },
   cardTime: { fontSize: 38, fontWeight: '700', letterSpacing: -1 },
   cardLabel: { fontSize: 14 },
-  empty: {
-    alignItems: 'center',
-    marginTop: 80,
-    gap: 12,
-    paddingHorizontal: 20,
-  },
+  empty: { alignItems: 'center', marginTop: 80, gap: 12, paddingHorizontal: 20 },
   emptyEmoji: { fontSize: 60 },
   emptyTitle: { fontSize: 22, fontWeight: '700' },
   emptyText: { fontSize: 15, textAlign: 'center', lineHeight: 22, maxWidth: 260 },
